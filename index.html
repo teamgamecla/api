@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Release Uploader</title>
+<style>
+:root{--bg:#f6f8fa;--card:#fff;--tx:#1f2328;--mu:#656d76;--bd:#d0d7de;--ac:#1f883d;--bl:#0969da;--er:#cf222e;--in:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--tx:#e6edf3;--mu:#8d96a0;--bd:#30363d;--ac:#2ea043;--bl:#58a6ff;--er:#f85149;--in:#0d1117}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:24px 14px}
+.w{max-width:760px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--mu);margin:0 0 18px;font-size:13px}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mu);margin:0 0 4px}
+input[type=text],input[type=password]{width:100%;padding:8px 10px;border:1px solid var(--bd);border-radius:6px;background:var(--in);color:var(--tx);font-size:14px}
+.r{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.r3{display:grid;grid-template-columns:1fr;gap:12px;margin-bottom:12px}
+@media(max-width:560px){.r{grid-template-columns:1fr}}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--tx);margin:6px 0 0}
+.chk input{width:16px;height:16px}
+#drop{border:2px dashed var(--bd);border-radius:10px;padding:34px 12px;text-align:center;cursor:pointer;color:var(--mu)}
+#drop.on{border-color:var(--bl);background:rgba(9,105,218,.07);color:var(--tx)}
+button{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 14px;border-radius:6px;font-size:14px;cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+button:disabled{opacity:.5;cursor:not-allowed}
+.bar{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.f{border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-top:10px}
+.fh{display:flex;justify-content:space-between;gap:10px;font-size:14px;word-break:break-all}
+.sz{color:var(--mu);white-space:nowrap;font-size:13px}
+.pg{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:8px 0 4px}
+.pg i{display:block;height:100%;width:0;background:var(--bl);transition:width .15s}
+.f.ok .pg i{background:var(--ac)}.f.er .pg i{background:var(--er)}
+.st{font-size:12.5px;color:var(--mu)}
+.f.er .st{color:var(--er)}
+.f a{color:var(--bl)}
+.lk{display:flex;gap:6px;align-items:center;margin-top:6px}
+.lk input{flex:1;font-size:12px;padding:5px 8px}
+.lk button{padding:4px 10px;font-size:12px}
+#log{font-size:13px;color:var(--mu);margin-top:8px;min-height:18px}
+small{color:var(--mu)}
+</style>
+</head>
+<body>
+<div class="w">
+  <h1>🚀 GitHub Release Uploader</h1>
+  <p class="sub">Tải file lên GitHub Releases (tối đa 2 GiB / file). Chỉ chạy trên máy bạn, token lưu trong trình duyệt.</p>
+
+  <div class="c">
+    <div class="r">
+      <div><label>Repository (owner/repo)</label><input type="text" id="repo" value="teamgamecla/api"></div>
+      <div><label>Tag release</label><input type="text" id="tag" value="v1.0.0" placeholder="vd: v1.0.0"></div>
+    </div>
+    <div class="r3">
+      <div><label>Personal Access Token <small>(fine-grained: Contents → Read and write, hoặc classic: repo)</small></label>
+      <input type="password" id="token" placeholder="github_pat_... hoặc ghp_..." autocomplete="off"></div>
+    </div>
+    <div class="chk"><input type="checkbox" id="remember" checked><span>Ghi nhớ token trên trình duyệt này</span></div>
+    <div class="chk"><input type="checkbox" id="over" checked><span>Ghi đè nếu file trùng tên đã có trong release</span></div>
+    <div class="chk"><input type="checkbox" id="pre"><span>Đánh dấu Pre-release khi tạo release mới</span></div>
+  </div>
+
+  <div class="c">
+    <div id="drop">📁 Kéo thả file vào đây hoặc bấm để chọn<br><small>Chọn được nhiều file, upload lần lượt</small></div>
+    <input type="file" id="pick" multiple hidden>
+    <div id="list"></div>
+    <div class="bar">
+      <button class="p" id="go" disabled>⬆ Bắt đầu upload</button>
+      <button id="stop" disabled>Dừng</button>
+      <button id="clr">Xóa danh sách</button>
+    </div>
+    <div id="log"></div>
+  </div>
+</div>
+
+<script>
+const MAX = 2*1024*1024*1024 - 1; // GitHub: < 2 GiB mỗi file
+const $ = id => document.getElementById(id);
+let files = [], running = false, curXhr = null, aborted = false;
+
+try { const t = localStorage.getItem('ghu_token'); if (t) $('token').value = t;
+      ['repo','tag'].forEach(k => { const v = localStorage.getItem('ghu_'+k); if (v) $(k).value = v; }); } catch(e){}
+
+const fmt = n => { const u=['B','KB','MB','GB']; let i=0; while(n>=1024&&i<3){n/=1024;i++} return n.toFixed(i?2:0)+' '+u[i]; };
+const log = m => $('log').textContent = m;
+
+function headers(extra) {
+  return Object.assign({
+    'Authorization': 'Bearer ' + $('token').value.trim(),
+    'Accept': 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28'
+  }, extra || {});
+}
+
+function addFiles(list) {
+  for (const f of list) {
+    const o = {file:f, state:'wait', el:null};
+    if (f.size > MAX) { o.state = 'err'; o.msg = 'Vượt quá 2 GiB, GitHub không nhận.'; }
+    files.push(o);
+  }
+  render();
+}
+
+function render() {
+  const L = $('list'); L.innerHTML = '';
+  files.forEach((o, i) => {
+    const d = document.createElement('div');
+    d.className = 'f' + (o.state==='ok'?' ok':o.state==='err'?' er':'');
+    const nm = document.createElement('span'); nm.textContent = o.file.name;
+    d.innerHTML = '<div class="fh"><span></span><span class="sz">'+fmt(o.file.size)+'</span></div>'+
+      '<div class="pg"><i style="width:'+(o.pct||0)+'%"></i></div><div class="st"></div>';
+    d.querySelector('.fh span').textContent = o.file.name;
+    d.querySelector('.st').textContent = o.msg || (o.state==='wait' ? 'Đang chờ' : '');
+    if (o.url) {
+      const lk = document.createElement('div'); lk.className = 'lk';
+      const inp = document.createElement('input'); inp.type='text'; inp.readOnly = true; inp.value = o.url;
+      const b = document.createElement('button'); b.textContent = 'Copy';
+      b.onclick = () => { navigator.clipboard.writeText(o.url); b.textContent='Đã copy'; setTimeout(()=>b.textContent='Copy',1200); };
+      lk.append(inp, b); d.appendChild(lk);
+    }
+    o.el = d; L.appendChild(d);
+  });
+  $('go').disabled = running || !files.some(o => o.state==='wait');
+  $('stop').disabled = !running;
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, {method, headers: headers(body ? {'Content-Type':'application/json'} : {}), body: body ? JSON.stringify(body) : undefined});
+  return r;
+}
+
+async function getRelease(repo, tag) {
+  let r = await api('GET', `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
+  if (r.ok) return r.json();
+  if (r.status === 401) throw new Error('Token sai hoặc hết hạn (401).');
+  if (r.status !== 404) throw new Error('Lỗi lấy release: ' + r.status);
+  log('Chưa có release "' + tag + '", đang tạo mới...');
+  r = await api('POST', `https://api.github.com/repos/${repo}/releases`, {
+    tag_name: tag, name: tag, prerelease: $('pre').checked, draft: false
+  });
+  if (!r.ok) { const j = await r.json().catch(()=>({})); throw new Error('Không tạo được release: ' + r.status + ' ' + (j.message||'')); }
+  return r.json();
+}
+
+function upload(rel, o) {
+  return new Promise((resolve, reject) => {
+    const base = rel.upload_url.replace(/\{.*$/, '');
+    const url = base + '?name=' + encodeURIComponent(o.file.name);
+    const xhr = new XMLHttpRequest(); curXhr = xhr;
+    xhr.open('POST', url);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + $('token').value.trim());
+    xhr.setRequestHeader('Accept', 'application/vnd.github+json');
+    xhr.setRequestHeader('Content-Type', o.file.type || 'application/octet-stream');
+    const t0 = Date.now();
+    xhr.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      o.pct = e.loaded / e.total * 100;
+      const sp = e.loaded / ((Date.now()-t0)/1000 || 1);
+      const eta = (e.total - e.loaded) / (sp || 1);
+      o.el.querySelector('.pg i').style.width = o.pct + '%';
+      o.el.querySelector('.st').textContent = `${o.pct.toFixed(1)}% · ${fmt(e.loaded)} / ${fmt(e.total)} · ${fmt(sp)}/s · còn ~${Math.ceil(eta)}s`;
+    };
+    xhr.onload = () => {
+      let j = {}; try { j = JSON.parse(xhr.responseText); } catch(e){}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+      else reject(new Error(xhr.status + ' ' + (j.message || xhr.statusText) + (j.errors ? ' ' + JSON.stringify(j.errors) : '')));
+    };
+    xhr.onerror = () => reject(new Error('Lỗi mạng / bị chặn CORS. Hãy kiểm tra kết nối.'));
+    xhr.onabort = () => reject(new Error('Đã dừng.'));
+    xhr.send(o.file);
+  });
+}
+
+async function run() {
+  const repo = $('repo').value.trim(), tag = $('tag').value.trim(), tok = $('token').value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return log('Repo phải dạng owner/repo.');
+  if (!tag) return log('Nhập tag release.');
+  if (!tok) return log('Nhập token.');
+  try { localStorage.setItem('ghu_repo', repo); localStorage.setItem('ghu_tag', tag);
+        if ($('remember').checked) localStorage.setItem('ghu_token', tok); else localStorage.removeItem('ghu_token'); } catch(e){}
+
+  running = true; aborted = false; render();
+  let rel;
+  try { log('Đang kiểm tra release...'); rel = await getRelease(repo, tag); }
+  catch (e) { log('❌ ' + e.message); running = false; render(); return; }
+
+  for (const o of files) {
+    if (aborted) break;
+    if (o.state !== 'wait') continue;
+    o.state = 'up'; o.msg = 'Đang chuẩn bị...'; render();
+    try {
+      // GitHub đổi khoảng trắng thành dấu chấm trong tên asset
+      const gname = o.file.name.replace(/\s/g, '.');
+      const dup = (rel.assets || []).find(a => a.name === gname || a.name === o.file.name);
+      if (dup) {
+        if (!$('over').checked) throw new Error('Đã có file trùng tên trong release (đang tắt ghi đè).');
+        await api('DELETE', `https://api.github.com/repos/${repo}/releases/assets/${dup.id}`);
+        rel.assets = rel.assets.filter(a => a.id !== dup.id);
+      }
+      const res = await upload(rel, o);
+      (rel.assets = rel.assets || []).push(res);
+      o.state = 'ok'; o.pct = 100; o.url = res.browser_download_url; o.msg = '✅ Hoàn tất';
+    } catch (e) {
+      o.state = 'err'; o.msg = '❌ ' + e.message;
+    }
+    render();
+  }
+  running = false; render();
+  log(aborted ? 'Đã dừng.' : '🎉 Xong. Xem release: https://github.com/' + repo + '/releases/tag/' + encodeURIComponent(tag));
+}
+
+$('drop').onclick = () => $('pick').click();
+$('pick').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+['dragenter','dragover'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('on'); }));
+['dragleave','drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('on'); }));
+$('drop').addEventListener('drop', e => addFiles(e.dataTransfer.files));
+$('go').onclick = run;
+$('stop').onclick = () => { aborted = true; if (curXhr) curXhr.abort(); };
+$('clr').onclick = () => { if (running) return; files = []; render(); log(''); };
+render();
+</script>
+</body>
+</html>
